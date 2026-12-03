@@ -6,8 +6,8 @@
  *  - Many companies on one server. Each company has its own administrator, sites, officers, shifts,
  *    reports and messages, and nothing is shared between companies.
  *  - The owner company (your own, migrated from earlier versions) is never billed and never deleted.
- *  - Other companies subscribe on the website: $149.99/month, recurring, through Stripe Checkout.
- *    A company that cancels is deleted when its paid period ends. A company whose monthly payment fails
+ *  - Other companies subscribe on the website to Starter, Pro or Business, billed monthly or yearly (a year costs
+ *    YEAR_MONTHS_PAID months, so 2 months free), through Stripe. A company that cancels is deleted when its paid period ends. A company whose monthly payment fails
  *    keeps everything for GRACE_DAYS (15) after the payment date; if it is still unpaid then, it is deleted.
  *  - Website-only administrator dashboard: scheduling, payroll (hours × pay rates, overtime, export),
  *    client billing (invoices from worked hours) and a client portal (clients see their sites' reports,
@@ -23,6 +23,7 @@
  *   OWNER_COMPANY_NAME / OWNER_COMPANY_CODE   owner company name / sign-in code (default "4 Horseman Security" / HORSEMAN)
  *   STRIPE_SECRET_KEY Stripe secret key (sk_test_… or sk_live_…). Without it the website shows sign-up as unavailable.
  *   PRICE_STARTER / PRICE_PRO / PRICE_BUSINESS   monthly plan prices in cents (defaults 9900 / 19900 / 34900)
+ *   YEAR_MONTHS_PAID  months charged for a yearly plan (default 10: two months free). Enterprise is always monthly.
  *   GRACE_DAYS        days after a missed payment before the company is deleted (default 15)
  *   TRIAL_DAYS        free trial for new companies, in days (default 14; 0 turns it off). One trial per email address.
  *                     No card is needed to start a trial. If no card is added by the end, Stripe pauses the subscription,
@@ -39,7 +40,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const PORT = +process.env.PORT || 8080;
 const DATA_DIR = path.resolve(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || path.join(__dirname, 'data'));
 const REPORT_DIR = path.join(DATA_DIR, 'reports');
@@ -54,6 +55,13 @@ const PLANS = {
   business: { id: 'business', name: 'Business', price: +process.env.PRICE_BUSINESS || 34900, sites: 5, officers: 50 }
 };
 const PLAN_ORDER = ['starter', 'pro', 'business'];
+// Yearly billing: one payment a year worth YEAR_MONTHS_PAID months of the plan.
+const YEAR_MONTHS_PAID = Math.max(1, Math.min(12, +process.env.YEAR_MONTHS_PAID || 10));
+for (const k of PLAN_ORDER) PLANS[k].yearPrice = PLANS[k].price * YEAR_MONTHS_PAID;
+const INTERVALS = ['month', 'year'];
+const intervalOf = C => C.billing?.interval === 'year' && C.plan !== 'enterprise' && PLANS[C.plan] ? 'year' : 'month';
+// What the company is charged each billing period, in cents.
+const chargeOf = C => { const L = limitsOf(C); return intervalOf(C) === 'year' ? PLANS[C.plan].yearPrice : L.price; };
 // Companies that subscribed before plans existed keep what they signed up for.
 const LEGACY = { id: 'legacy', name: 'Company plan', price: 14999, sites: 2, officers: 50, perSite: 25 };
 const OWNER_LIMITS = { sites: 25, officers: 500 };
@@ -463,24 +471,27 @@ async function stripe(method, p, params, idempotencyKey) {
   if (!r.ok) { const e = new HttpError(r.status === 404 ? 404 : 502, j.error?.message || `Payment service error (${r.status})`); e.stripe = j.error; throw e; }
   return j;
 }
-// Monthly Stripe price for a plan, found by lookup key and created the first time it is needed.
-// Enterprise prices are made per amount ("horseman_enterprise_monthly_<cents>").
+// Stripe price for a plan and billing interval, found by lookup key and created the first time it is needed.
+// Enterprise prices are monthly and made per amount ("horseman_enterprise_monthly_<cents>").
 const priceIds = {};
-async function monthlyPrice(planId, cents) {
+async function monthlyPrice(planId, cents) { return planPrice(planId, 'month', cents); }
+async function planPrice(planId, interval, cents) {
   const P = PLANS[planId];
-  const amount = P ? P.price : cents;
-  const key = `horseman_${planId}_monthly_${amount}`;
+  const yearly = interval === 'year' && !!P;
+  const amount = P ? (yearly ? P.yearPrice : P.price) : cents;
+  const key = `horseman_${planId}_${yearly ? 'yearly' : 'monthly'}_${amount}`;
   if (priceIds[key]) return priceIds[key];
   const found = await stripe('GET', '/v1/prices', { lookup_keys: [key], active: 'true', limit: 1 });
   if (found.data && found.data[0]) return (priceIds[key] = found.data[0].id);
   const name = P ? P.name : 'Enterprise';
   const product = await stripe('POST', '/v1/products', { name: `4 Horseman Security — ${name} plan`,
     description: P ? `Guard management for up to ${P.sites} site${P.sites === 1 ? '' : 's'} and ${P.officers} officers` : 'Guard management with custom limits' });
-  const price = await stripe('POST', '/v1/prices', { product: product.id, unit_amount: amount, currency: 'usd', recurring: { interval: 'month' }, lookup_key: key });
-  console.log(`Created Stripe price ${price.id} (${name}, $${(amount / 100).toFixed(2)}/month)`);
+  const price = await stripe('POST', '/v1/prices', { product: product.id, unit_amount: amount, currency: 'usd', recurring: { interval: yearly ? 'year' : 'month' }, lookup_key: key });
+  console.log(`Created Stripe price ${price.id} (${name}, $${(amount / 100).toFixed(2)}/${yearly ? 'year' : 'month'})`);
   return (priceIds[key] = price.id);
 }
-// Moves a subscription to another monthly price, prorating the difference on the next invoice.
+// Moves a subscription to another price. Same billing interval: the difference is prorated on the next invoice.
+// Monthly ↔ yearly: Stripe starts the new billing period today, credits the unused part of the old one and bills now.
 async function switchPrice(C, price) {
   const sub = await stripe('GET', `/v1/subscriptions/${encodeURIComponent(C.billing.subscription)}`);
   const item = sub.items && sub.items.data && sub.items.data[0];
@@ -490,7 +501,9 @@ async function switchPrice(C, price) {
 }
 const billingOf = (sub, prev = {}) => {
   const inv = sub.latest_invoice && typeof sub.latest_invoice === 'object' ? sub.latest_invoice : null;
+  const it = sub.items && sub.items.data && sub.items.data[0];
   return { customer: typeof sub.customer === 'string' ? sub.customer : sub.customer?.id, subscription: sub.id, status: sub.status,
+    interval: it?.price?.recurring?.interval === 'year' ? 'year' : 'month',
     periodEnd: sub.current_period_end ? sub.current_period_end * 1000 : null, trialEnd: sub.status === 'trialing' && sub.trial_end ? sub.trial_end * 1000 : null, cancelAtPeriodEnd: !!sub.cancel_at_period_end,
     hasCard: !!sub.default_payment_method, trialEndedAt: sub.trial_end ? sub.trial_end * 1000 : null,
     cancelReason: sub.cancellation_details?.reason || null,
@@ -522,7 +535,7 @@ function finishSignup(p, sub) {
   // Tell the owner company about every new customer, and who referred them (referral credits are applied automatically after their first payment).
   const O = S.companies[OWNER_ID];
   if (O && O !== C) O.messages.push({ id: 'm' + crypto.randomUUID(), channel: 'admin', from: 'system', fromName: 'System', system: true, at: Date.now(), srvAt: clock(),
-    text: `New company signed up: ${C.name} (${C.code}) · ${PLANS[C.plan]?.name || C.plan} plan${p.trial ? ', free trial (no card yet)' : ''}${p.ref ? ` · referred by ${p.ref}` : ''}` });
+    text: `New company signed up: ${C.name} (${C.code}) · ${PLANS[C.plan]?.name || C.plan} plan, ${C.billing?.interval === 'year' ? 'yearly' : 'monthly'}${p.trial ? ', free trial (no card yet)' : ''}${p.ref ? ` · referred by ${p.ref}` : ''}` });
   p.companyId = C.id; delete p.pinHash; delete p.pwHash; flush();
   return C;
 }
@@ -601,7 +614,7 @@ function dashState(C, me) {
     onDuty: Object.values(C.shifts).filter(s => !s.outAt).map(s => ({ id: s.id, userId: s.userId, siteId: s.siteId, inAt: s.inAt, inFence: s.inFence })),
     limits: (L => ({ sites: L.sites, officersPerSite: L.perSite, officers: L.officers, plan: L.plan, planName: L.name }))(limitsOf(C)),
     ...(C.owner ? { inquiries: S.inquiries.slice().reverse(), companies: Object.values(S.companies).filter(x => !x.owner)
-      .map(x => ({ code: x.code, name: x.name, ...(L => ({ plan: L.plan, planName: L.name, price: L.price, sites: L.sites, officers: L.officers }))(limitsOf(x)),
+      .map(x => ({ code: x.code, name: x.name, ...(L => ({ plan: L.plan, planName: L.name, price: L.price, interval: intervalOf(x), charge: chargeOf(x), sites: L.sites, officers: L.officers }))(limitsOf(x)),
         usage: { sites: x.sites.length, officers: x.users.filter(u => u.role !== 'admin').length }, status: x.billing?.status || 'none', referredBy: x.referredBy || '' })) } : {})
   };
 }
@@ -673,7 +686,7 @@ const D = {
     else fail(400, 'Choose a plan');
     const over = overLimits(T, { ...L, perSite: L.officers });
     if (over.length) fail(409, `${T.name}: ` + over.join(' ').replace(/You have/g, 'They have').replace(/ first\./g, ' first.'));
-    if (T.billing?.subscription && STRIPE_KEY) await switchPrice(T, await monthlyPrice(plan, L.price));
+    if (T.billing?.subscription && STRIPE_KEY) await switchPrice(T, await planPrice(plan, plan === 'enterprise' ? 'month' : intervalOf(T), L.price));
     T.plan = plan; T.custom = plan === 'enterprise' ? L : undefined;
     return { company: T.code };
   },
@@ -888,7 +901,7 @@ async function route(req, res) {
   }
 
   if (req.method === 'GET' && p === '/api/health') return send(res, 200, { ok: true, server: 'guard-patrol', version: VERSION });
-  if (req.method === 'GET' && p === '/api/plan') return send(res, 200, { plans: publicPlans(), price: PLANS.starter.price, currency: 'usd', interval: 'month',
+  if (req.method === 'GET' && p === '/api/plan') return send(res, 200, { plans: publicPlans(), price: PLANS.starter.price, currency: 'usd', interval: 'month', intervals: INTERVALS, yearMonthsPaid: YEAR_MONTHS_PAID,
     signupOpen: !!STRIPE_KEY, trialDays: TRIAL_DAYS, graceDays: Math.round(GRACE_MS / 86400000), tourLocationsPerSite: MAX_CHECKPOINTS, androidApk: !!ANDROID_APK_URL });
   // Enterprise enquiry from the website (more sites or officers than the Business plan). The owner company sees these on its dashboard.
   // A demo request from /demo (the ad landing page) is stored the same way, marked kind: 'demo'.
@@ -928,18 +941,19 @@ async function route(req, res) {
     if (!isPin(pin)) fail(400, 'Choose a PIN of 4–8 digits');
     const plan = PLANS[b.plan] ? b.plan : null;
     if (!plan) fail(400, 'Choose a plan');
+    const interval = b.interval === 'year' ? 'year' : 'month';
     // Optional referral: the company code of the security company that told them about us.
     let ref = normCode(str(b.ref, 60));
     if (ref === code) ref = '';
     if (ref && !companyByCode(ref)) fail(400, `We couldn't find a company with the code ${ref}. Check the code or leave it blank.`);
     failed(key, 10, 60); // at most 10 checkout attempts per hour from one address
-    const price = await monthlyPrice(plan);
+    const price = await planPrice(plan, interval);
     // Free trial: no card needed. The company is created straight away; the owner adds a card from their account
     // before the trial ends. One trial per email address; a second sign-up with the same email pays through Checkout.
     const trial = TRIAL_DAYS > 0 && !S.trialUsed.includes(email.toLowerCase());
     const id = 'p' + crypto.randomUUID().replace(/-/g, '');
     const base = baseUrl(req);
-    const meta = { pending: id, company: companyName, plan, ...(ref ? { referred_by: ref } : {}) };
+    const meta = { pending: id, company: companyName, plan, interval, ...(ref ? { referred_by: ref } : {}) };
     if (trial) {
       const cust = await stripe('POST', '/v1/customers', { email, name: companyName, metadata: { ...meta, admin: adminName } }, `signup-customer-${id}`);
       const sub = await stripe('POST', '/v1/subscriptions', {
@@ -1067,7 +1081,7 @@ async function route(req, res) {
         billing: C.owner ? { status: 'owner' } : C.billing ? { status: C.billing.status, periodEnd: C.billing.periodEnd, cancelAtPeriodEnd: C.billing.cancelAtPeriodEnd, trialEnd: C.billing.trialEnd || null, hasCard: !!C.billing.hasCard,
           overdue: OVERDUE(C.billing), dueSince: C.billing.dueSince, deleteAt: C.billing.deleteAt, payUrl: C.billing.payUrl } : { status: 'none' },
         graceDays: Math.round(GRACE_MS / 86400000),
-        price: limitsOf(C).price, plan: limitsOf(C), plans: publicPlans(),
+        price: limitsOf(C).price, interval: intervalOf(C), charge: C.owner ? 0 : chargeOf(C), yearMonthsPaid: YEAR_MONTHS_PAID, plan: limitsOf(C), plans: publicPlans(),
         usage: { sites: C.sites.length, maxSites: limitsOf(C).sites, officers: C.users.filter(x => x.role !== 'admin').length, maxOfficers: limitsOf(C).officers } });
     }
     // Create or change the administrator's website username and password.
@@ -1092,15 +1106,18 @@ async function route(req, res) {
       C.billing = billingOf(sub, C.billing); save();
       return send(res, 200, { ok: true, cancelAtPeriodEnd: C.billing.cancelAtPeriodEnd, periodEnd: C.billing.periodEnd });
     }
-    // Change between Starter, Pro and Business. Stripe prorates the difference on the next invoice.
+    // Change between Starter, Pro and Business, and between monthly and yearly billing.
+    // Same interval: Stripe prorates the difference on the next invoice. New interval: billed today, unused time credited.
     if (req.method === 'POST' && p === '/api/account/plan') {
       const b = await readJson(req);
       const P = PLANS[b.plan]; if (!P) fail(400, 'Choose a plan');
-      if (C.plan === P.id) return send(res, 200, { ok: true });
+      const interval = INTERVALS.includes(b.interval) ? b.interval : intervalOf(C);
+      if (C.plan === P.id && intervalOf(C) === interval) return send(res, 200, { ok: true });
       if (C.plan === 'enterprise') fail(409, 'Your Enterprise plan is managed by 4 Horseman Security. Contact us to change it.');
+      if (OVERDUE(C.billing)) fail(409, 'Pay the overdue invoice before changing your plan.');
       const over = overLimits(C, { ...P, perSite: P.officers });
       if (over.length) fail(409, over.join(' '));
-      await switchPrice(C, await monthlyPrice(P.id));
+      await switchPrice(C, await planPrice(P.id, interval));
       C.plan = P.id; save();
       return send(res, 200, { ok: true, plan: limitsOf(C) });
     }

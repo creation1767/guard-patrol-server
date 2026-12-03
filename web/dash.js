@@ -173,11 +173,11 @@
       if (b.status === 'owner') return `<dl class="kv"><dt>${esc(T('Billing'))}</dt><dd>${esc(T('Not billed (owner company)'))}</dd></dl>`;
       const labels = { active: ['Active', 'ok'], trialing: ['Free trial', 'ok'], paused: ['Trial ended', 'bad'], past_due: ['Payment overdue', 'bad'], unpaid: ['Payment overdue', 'bad'], canceled: ['Ended', 'bad'], incomplete: ['Incomplete', 'warn'] };
       const [lt, lc] = b.cancelAtPeriodEnd ? ['Cancelling', 'warn'] : labels[b.status] || [b.status, ''];
-      return `<div class="row-between"><div><div class="plan-name">${esc(T('{name} plan', { name: T(A.plan?.name || 'Company plan') }))}</div><div class="price small-price">${money(A.price)} <small>${esc(T('/ month'))}</small></div></div>${pill(T(lt), lc)}</div>
-        ${b.trialEnd && !b.cancelAtPeriodEnd ? `<div class="alert info" style="margin:12px 0 0">${esc(b.hasCard ? T('Free trial until {date}. Your first payment of {price} is taken then. Cancel before then and you pay nothing.', { date: fDate(b.trialEnd), price: money(A.price) }) : T("Free trial until {date}. Add a card before then to keep your account running. You won't be charged until the trial ends.", { date: fDate(b.trialEnd) }))}</div>` : ''}
+      return `<div class="row-between"><div><div class="plan-name">${esc(T('{name} plan', { name: T(A.plan?.name || 'Company plan') }))}</div><div class="price small-price">${money(A.charge || A.price)} <small>${esc(T(A.interval === 'year' ? '/ year' : '/ month'))}</small></div>${A.interval === 'year' ? `<div class="dim small">${esc(T('Billed yearly · 2 months free'))}</div>` : ''}</div>${pill(T(lt), lc)}</div>
+        ${b.trialEnd && !b.cancelAtPeriodEnd ? `<div class="alert info" style="margin:12px 0 0">${esc(b.hasCard ? T('Free trial until {date}. Your first payment of {price} is taken then. Cancel before then and you pay nothing.', { date: fDate(b.trialEnd), price: money(A.charge || A.price) }) : T("Free trial until {date}. Add a card before then to keep your account running. You won't be charged until the trial ends.", { date: fDate(b.trialEnd) }))}</div>` : ''}
         <dl class="kv">${b.cancelAtPeriodEnd ? `<dt>${esc(T('Access ends'))}</dt><dd>${fDate(b.periodEnd)}</dd>` : b.status === 'trialing' && !b.hasCard ? `<dt>${esc(T('Trial ends'))}</dt><dd>${fDate(b.trialEnd || b.periodEnd)}</dd>` : `<dt>${esc(T('Next payment'))}</dt><dd>${fDate(b.periodEnd)}</dd>`}
         ${b.overdue ? `<dt>${esc(T('Deleted if unpaid on'))}</dt><dd class="bad-text">${fDate(b.deleteAt)}</dd>` : ''}</dl>
-        <p class="dim small" style="margin-top:12px">${esc(T('Charged automatically every month. If a payment fails you have {n} days to pay before the account and its data are deleted.', { n: A.graceDays || 15 }))}</p>
+        <p class="dim small" style="margin-top:12px">${esc(T(A.interval === 'year' ? 'Charged automatically every year. If a payment fails you have {n} days to pay before the account and its data are deleted.' : 'Charged automatically every month. If a payment fails you have {n} days to pay before the account and its data are deleted.', { n: A.graceDays || 15 }))}</p>
         <div class="btn-row" id="billbtns"></div>`;
     };
     panel.innerHTML = `
@@ -224,26 +224,45 @@
     });
   }
 
-  // Change between Starter, Pro and Business. Plans the company has outgrown are shown but can't be picked.
+  // Change between Starter, Pro and Business, and between monthly and yearly billing.
+  // Plans the company has outgrown are shown but can't be picked.
   function planForm() {
-    const cur = A.plan?.plan, u = A.usage;
+    const cur = A.plan?.plan, curBill = A.interval === 'year' ? 'year' : 'month', u = A.usage;
+    let bill = curBill;
     const fits = x => u.sites <= x.sites && u.officers <= x.officers;
+    const cost = x => bill === 'year' ? (x.yearPrice || x.price * 10) : x.price;
+    const per = () => T(bill === 'year' ? '/ year' : '/ month');
     modal(`<h2>${esc(T('Change plan'))}</h2>
-      <p class="muted small">${esc(T('You use {s} site(s) and {o} officer account(s). The price difference is prorated on your next invoice.', { s: u.sites, o: u.officers }))}</p>
+      <p class="muted small">${esc(T('You use {s} site(s) and {o} officer account(s).', { s: u.sites, o: u.officers }))}</p>
+      <div class="seg" role="group" aria-label="${esc(T('Billing'))}" style="margin:14px 0 16px"><button type="button" data-bill="month">${esc(T('Monthly'))}</button><button type="button" data-bill="year">${esc(T('Yearly · 2 months free'))}</button></div>
       <form id="pf" class="form"><div class="plan-pick">${A.plans.map(x => `<label class="plan-opt${fits(x) ? '' : ' off'}"><input type="radio" name="plan" value="${esc(x.id)}"${x.id === cur ? ' checked' : ''}${fits(x) ? '' : ' disabled'}>
-        <span class="grow"><b>${esc(T(x.name))}${x.id === cur ? ` · <span class="gold-text">${esc(T('Current plan'))}</span>` : ''}</b><span class="muted small">${esc(T(x.sites === 1 ? '1 site' : 'Up to {n} sites', { n: x.sites }))} · ${esc(T('up to {n} officers', { n: x.officers }))}</span>
+        <span class="grow"><b>${esc(T(x.name))}<span data-cur="${esc(x.id)}"></span></b><span class="muted small">${esc(T(x.sites === 1 ? '1 site' : 'Up to {n} sites', { n: x.sites }))} · ${esc(T('up to {n} officers', { n: x.officers }))}</span>
         ${fits(x) ? '' : `<span class="warn-text small" style="display:block">${esc(T('Too small for your current sites or officers'))}</span>`}</span>
-        <span class="pp">${money(x.price)} ${esc(T('/ month'))}</span></label>`).join('')}</div>
+        <span class="pp" data-pp="${esc(x.id)}"></span></label>`).join('')}</div>
+        <p class="hint" id="billHint"></p>
         <p class="hint">${esc(T('Need more than 5 sites or 50 officers?'))} <a href="/enterprise" target="_blank">${esc(T('Ask about Enterprise'))}</a></p>
         <div class="alert err" hidden></div>
         <div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" data-close>${esc(T('Cancel'))}</button><button class="btn btn-gold btn-sm" id="pSave">${esc(T('Change plan'))}</button></div></form>`);
+    const draw = () => {
+      $$('#modalBody [data-bill]').forEach(b => { const on = b.dataset.bill === bill; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      for (const x of A.plans) {
+        $(`#modalBody [data-pp="${x.id}"]`).textContent = `${money(cost(x))} ${per()}`;
+        $(`#modalBody [data-cur="${x.id}"]`).innerHTML = x.id === cur && bill === curBill ? ` · <span class="gold-text">${esc(T('Current plan'))}</span>` : '';
+      }
+      $('#billHint').textContent = A.billing.status === 'trialing' ? T("You're on your free trial, so nothing is charged now. Your first payment at the new price is taken when the trial ends.")
+        : bill === curBill ? T('The price difference is prorated on your next invoice.')
+        : bill === 'year' ? T('Switching to yearly starts a new yearly billing period today. The unused part of this month is taken off, and the rest is charged now.')
+        : T('Switching to monthly starts a new monthly billing period today. The unused part of your year is credited to your account and taken off your next invoices.');
+    };
+    $$('#modalBody [data-bill]').forEach(b => b.onclick = () => { bill = b.dataset.bill; draw(); });
+    draw();
     if (cur === 'enterprise') { $('#pSave').disabled = true; HM.alertBox($('#modalBody .alert'), T('Your Enterprise plan is managed by 4 Horseman Security. Contact us to change it.')); }
     const f = $('#pf');
     f.onsubmit = guard($('#pSave'), async () => {
-      const v = f.plan.value; if (!v || v === cur) return closeModal();
+      const v = f.plan.value; if (!v || (v === cur && bill === curBill)) return closeModal();
       const x = A.plans.find(p => p.id === v);
-      if (!confirm(T('Switch to the {name} plan at {price} a month?', { name: T(x.name), price: money(x.price) }))) return;
-      await api('POST', '/api/account/plan', { plan: v });
+      if (!confirm(T(bill === 'year' ? 'Switch to the {name} plan at {price} a year?' : 'Switch to the {name} plan at {price} a month?', { name: T(x.name), price: money(cost(x)) }))) return;
+      await api('POST', '/api/account/plan', { plan: v, interval: bill });
       A = await api('GET', '/api/account'); closeModal(); overview(); toast(T('Your plan was changed to {name}.', { name: T(x.name) }));
     });
   }
@@ -824,7 +843,7 @@
         <select class="inq" data-id="${esc(x.id)}" aria-label="${esc(T('Status'))}">${Object.entries(ST).map(([k, v]) => opt(k, T(v[0]), x.status === k)).join('')}</select></li>`).join('')}</ul>` : empty(T('No enquiries yet'))}
       <h3 style="margin-top:26px">${esc(T('Customer plans'))}</h3>
       ${cs.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>${esc(T('Company'))}</th><th>${esc(T('Plan'))}</th><th class="n">${esc(T('Price'))}</th><th class="n">${esc(T('Sites'))}</th><th class="n">${esc(T('Officers'))}</th><th></th></tr></thead>
-        <tbody>${cs.map(c => `<tr><td><b translate="no">${esc(c.name)}</b><div class="dim small" translate="no">${esc(c.code)}</div></td><td>${esc(T(c.planName))}</td><td class="n">${money(c.price)}</td>
+        <tbody>${cs.map(c => `<tr><td><b translate="no">${esc(c.name)}</b><div class="dim small" translate="no">${esc(c.code)}</div></td><td>${esc(T(c.planName))}${c.interval === 'year' ? ` · ${esc(T('Yearly'))}` : ''}</td><td class="n">${money(c.charge || c.price)}${c.interval === 'year' ? ` ${esc(T('/ year'))}` : ''}</td>
           <td class="n">${c.usage.sites} / ${c.sites}</td><td class="n">${c.usage.officers} / ${c.officers}</td><td class="n"><button type="button" class="btn-link" data-setplan="${esc(c.code)}">${esc(T('Change'))}</button></td></tr>`).join('')}</tbody></table></div>`
         : empty(T('No customer companies yet'))}
     </section>`;

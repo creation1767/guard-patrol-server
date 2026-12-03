@@ -25,11 +25,13 @@
     <p class="muted small">You'll be the administrator of your company's account. Try everything free for 14 days.</p>
     <div class="alert info" id="closed" hidden>Online sign-up opens soon. Please check back shortly.</div>
     <div class="alert info" id="canceled" hidden>Payment was cancelled, so nothing was charged. You can try again below.</div>
+    <div class="field"><label>Billing</label>
+      <div class="seg" role="group" aria-label="Billing" style="margin-bottom:0"><button type="button" class="on" data-bill="month" aria-pressed="true">Monthly</button><button type="button" data-bill="year" aria-pressed="false">Yearly · 2 months free</button></div></div>
     <div class="field"><label>Plan</label>
       <div class="plan-pick" id="plans">
-        <label class="plan-opt"><input type="radio" name="plan" value="starter"><span class="grow"><b>Starter</b><span class="muted small">1 site · up to 10 officers</span></span><span class="pp"><span data-plan-price="starter">$99</span> / mo</span></label>
-        <label class="plan-opt"><input type="radio" name="plan" value="pro" checked><span class="grow"><b>Pro</b><span class="muted small">2 sites · up to 25 officers</span></span><span class="pp"><span data-plan-price="pro">$199</span> / mo</span></label>
-        <label class="plan-opt"><input type="radio" name="plan" value="business"><span class="grow"><b>Business</b><span class="muted small">5 sites · up to 50 officers</span></span><span class="pp"><span data-plan-price="business">$349</span> / mo</span></label>
+        <label class="plan-opt"><input type="radio" name="plan" value="starter"><span class="grow"><b>Starter</b><span class="muted small">1 site · up to 10 officers</span></span><span class="pp"><span data-plan-price="starter">$99</span> <span data-per-short>/ mo</span></span></label>
+        <label class="plan-opt"><input type="radio" name="plan" value="pro" checked><span class="grow"><b>Pro</b><span class="muted small">2 sites · up to 25 officers</span></span><span class="pp"><span data-plan-price="pro">$199</span> <span data-per-short>/ mo</span></span></label>
+        <label class="plan-opt"><input type="radio" name="plan" value="business"><span class="grow"><b>Business</b><span class="muted small">5 sites · up to 50 officers</span></span><span class="pp"><span data-plan-price="business">$349</span> <span data-per-short>/ mo</span></span></label>
       </div>
       <p class="hint">Need more than 5 sites or 50 officers? <a href="/enterprise">Ask about Enterprise</a>. You can change plans later from your dashboard.</p></div>
     <div class="field"><label for="companyName">Company name</label><input id="companyName" name="companyName" required aria-required="true" maxlength="120" autocomplete="organization"><p class="hint">This is also your company code. You and your officers type it to sign in: <b class="gold" id="codePreview">—</b></p></div>
@@ -49,7 +51,7 @@
     </div>
     <p class="hint dim small" style="margin-top:8px">4–8 digits. You'll sign in to the phone app with your company code, badge 1000 and this PIN.</p>
     <div class="field"><label for="ref">Referred by (optional)</label><input id="ref" name="ref" maxlength="60" autocomplete="off" translate="no" placeholder="Their company code"><p class="hint">If another security company told you about us, enter their company code.</p></div>
-    <label class="check"><input type="checkbox" id="agree" required><span>I agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, including automatic monthly payments once I add a card and the free trial ends, and that our company data is deleted when the subscription ends, a payment is more than 15 days overdue, or the trial ends and no card is added within 15 days.</span></label>
+    <label class="check"><input type="checkbox" id="agree" required><span>I agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>, including automatic monthly or yearly payments (as chosen above) once I add a card and the free trial ends, and that our company data is deleted when the subscription ends, a payment is more than 15 days overdue, or the trial ends and no card is added within 15 days.</span></label>
     <div class="alert err" id="err" hidden></div>
     <div class="form-actions"><button class="btn btn-gold btn-big" id="go">Start my free trial</button>
       <p class="secure"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> No card needed to start. Payments are handled by Stripe; card details never touch our servers.</p></div>
@@ -63,10 +65,11 @@
     <div class="line"><span class="muted">Apps</span><span>Android, iPhone + web</span></div>
     <div class="line"><span class="muted">Office tools</span><span>Scheduling, payroll, billing, client portal</span></div>
     <div class="line" data-trial><span class="muted">Free trial</span><span>14 days</span></div>
-    <div class="line" data-trial><span class="muted">After the trial</span><span><span id="sumThen">$199.00</span> / month</span></div>
+    <div class="line" data-trial><span class="muted">After the trial</span><span><span id="sumThen">$199.00</span> <span id="sumPer">/ month</span></span></div>
+    <div class="line" id="sumYr" hidden><span class="muted">You save</span><span id="sumSave">$398.00 a year</span></div>
     <div class="line total"><span>Due today</span><span id="sumDue">$0.00</span></div>
     <p class="dim small" style="margin-top:14px" data-trial>No card needed. Add one from your account before the trial ends to keep going. Nothing is charged during the trial.</p>
-    <p class="dim small" style="margin-top:14px" data-notrial hidden>Charged automatically every month. Cancel anytime from your account page.</p>
+    <p class="dim small" style="margin-top:14px" data-notrial hidden id="notrialNote">Charged automatically every month. Cancel anytime from your account page.</p>
   </aside>
 </div></main>
 <footer><div class="wrap">
@@ -79,22 +82,32 @@
   const f = HM.$('#f'), err = HM.$('#err'), go = HM.$('#go');
   if (new URLSearchParams(location.search).get('canceled')) HM.$('#canceled').hidden = false;
   // Plans: Starter / Pro / Business. ?plan= from the pricing page picks one; the summary follows the choice.
-  let PL = { starter: { name: 'Starter', price: 9900, sites: 1, officers: 10 }, pro: { name: 'Pro', price: 19900, sites: 2, officers: 25 }, business: { name: 'Business', price: 34900, sites: 5, officers: 50 } };
+  let PL = { starter: { name: 'Starter', price: 9900, yearPrice: 99000, sites: 1, officers: 10 }, pro: { name: 'Pro', price: 19900, yearPrice: 199000, sites: 2, officers: 25 }, business: { name: 'Business', price: 34900, yearPrice: 349000, sites: 5, officers: 50 } };
   let trial = true; // the server offers a 14-day free trial unless it was turned off
-  const want = new URLSearchParams(location.search).get('plan');
+  const q = new URLSearchParams(location.search), want = q.get('plan');
+  let bill = q.get('billing') === 'year' ? 'year' : 'month'; // ?billing=year from the pricing page
   if (PL[want]) f.querySelector(`input[name=plan][value="${want}"]`).checked = true;
+  const charge = x => bill === 'year' ? x.yearPrice : x.price;
   const summary = () => {
     const x = PL[f.plan.value] || PL.pro;
+    document.querySelectorAll('[data-bill]').forEach(b => { const on = b.dataset.bill === bill; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    for (const [id, y] of Object.entries(PL)) document.querySelectorAll(`[data-plan-price="${id}"]`).forEach(e => e.textContent = HM.money(charge(y)).replace(/\.00$/, ''));
+    document.querySelectorAll('[data-per-short]').forEach(e => e.textContent = HM.t(bill === 'year' ? '/ yr' : '/ mo'));
     HM.$('#sumName').textContent = HM.t('{name} plan', { name: HM.t(x.name) });
     HM.$('#sumSites').textContent = HM.t(x.sites === 1 ? '1 site' : 'Up to {n} sites', { n: x.sites });
     HM.$('#sumOfficers').textContent = HM.t('Up to {n}', { n: x.officers });
-    HM.$('#sumThen').textContent = HM.money(x.price);
-    HM.$('#sumDue').textContent = HM.money(trial ? 0 : x.price);
+    HM.$('#sumThen').textContent = HM.money(charge(x));
+    HM.$('#sumPer').textContent = HM.t(bill === 'year' ? '/ year' : '/ month');
+    HM.$('#sumYr').hidden = bill !== 'year';
+    HM.$('#sumSave').textContent = HM.t('{price} a year', { price: HM.money(x.price * 12 - x.yearPrice) });
+    HM.$('#notrialNote').textContent = HM.t(bill === 'year' ? 'Charged automatically every year. Cancel anytime from your account page.' : 'Charged automatically every month. Cancel anytime from your account page.');
+    HM.$('#sumDue').textContent = HM.money(trial ? 0 : charge(x));
   };
   f.addEventListener('change', e => { if (e.target.name === 'plan') summary(); });
+  document.querySelectorAll('[data-bill]').forEach(b => b.addEventListener('click', () => { bill = b.dataset.bill; summary(); }));
   summary();
   HM.api('GET', '/api/plan').then(p => {
-    for (const x of p.plans || []) { PL[x.id] = x; document.querySelectorAll(`[data-plan-price="${x.id}"]`).forEach(e => e.textContent = HM.money(x.price).replace(/\.00$/, '')); }
+    for (const x of p.plans || []) PL[x.id] = { ...x, yearPrice: x.yearPrice || x.price * 10 };
     if (p.trialDays === 0) { trial = false; document.querySelectorAll('[data-trial]').forEach(e => e.hidden = true); document.querySelectorAll('[data-notrial]').forEach(e => e.hidden = false); HM.$('h1').textContent = HM.t('Start your subscription'); go.textContent = HM.t('Continue to secure payment'); }
     summary();
     if (!p.signupOpen) { HM.$('#closed').hidden = false; go.disabled = true; }
@@ -119,7 +132,7 @@
     if (v.pin !== v.pin2) return HM.alertBox(err, 'The two PINs do not match.');
     if (!HM.$('#agree').checked) return HM.alertBox(err, 'Please accept the Terms and Privacy Policy.');
     go.disabled = true; go.textContent = 'Opening secure checkout…';
-    try { const r = await HM.api('POST', '/api/signup', { plan: v.plan, companyName: v.companyName.trim(), adminName: v.adminName.trim(), email: v.email.trim(), username: v.username.trim().toLowerCase(), password: v.password, pin: v.pin, ref: toCode(v.ref || ''), lang: (window.I18N && I18N.lang) || 'en' }); window.hmTrack && hmTrack('InitiateCheckout', { content_name: v.plan, currency: 'USD', value: ({ starter: 99, pro: 199, business: 349 })[v.plan] || 0 }); setTimeout(() => { location.href = r.url; }, 250); }
+    try { const r = await HM.api('POST', '/api/signup', { plan: v.plan, interval: bill, companyName: v.companyName.trim(), adminName: v.adminName.trim(), email: v.email.trim(), username: v.username.trim().toLowerCase(), password: v.password, pin: v.pin, ref: toCode(v.ref || ''), lang: (window.I18N && I18N.lang) || 'en' }); window.hmTrack && hmTrack('InitiateCheckout', { content_name: v.plan, currency: 'USD', value: Math.round(charge(PL[v.plan] || PL.pro) / 100) }); setTimeout(() => { location.href = r.url; }, 250); }
     catch (x) { HM.alertBox(err, x.message); go.disabled = false; go.textContent = HM.t(trial ? 'Start my free trial' : 'Continue to secure payment'); }
   });
 })();

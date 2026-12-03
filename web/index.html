@@ -73,12 +73,14 @@
   <div class="center" style="max-width:720px;margin:0 auto">
     <span class="eyebrow">Pricing</span>
     <h2 style="margin-top:14px">Plans that grow with your company</h2>
-    <p class="lead" style="margin-top:16px">Every plan starts with a 14-day free trial and includes the Android, iPhone and web apps, reports, guard tours, scheduling, payroll, client invoicing and a client portal. Billed monthly, no setup fees and no contracts.</p>
+    <p class="lead" style="margin-top:16px">Every plan starts with a 14-day free trial and includes the Android, iPhone and web apps, reports, guard tours, scheduling, payroll, client invoicing and a client portal. Billed monthly or yearly, no setup fees and no contracts.</p>
+    <div class="seg bill-seg" role="group" aria-label="Billing"><button type="button" class="on" data-bill="month" aria-pressed="true">Monthly</button><button type="button" data-bill="year" aria-pressed="false">Yearly · 2 months free</button></div>
   </div>
   <div class="plans">
     <div class="card plan-card">
       <span class="eyebrow">Starter</span>
-      <div class="price"><span data-plan-price="starter">$99</span> <small>/ month</small></div>
+      <div class="price"><span data-plan-card="starter">$99</span> <small data-per>/ month</small></div>
+      <p class="small gold" data-yr-note="starter" hidden></p>
       <p class="muted small">For a single post.</p>
       <ul class="checks">
         <li><span><b>1 site</b> with post orders</span></li>
@@ -91,7 +93,8 @@
     <div class="card plan-card featured">
       <span class="plan-flag">Most popular</span>
       <span class="eyebrow">Pro</span>
-      <div class="price"><span data-plan-price="pro">$199</span> <small>/ month</small></div>
+      <div class="price"><span data-plan-card="pro">$199</span> <small data-per>/ month</small></div>
+      <p class="small gold" data-yr-note="pro" hidden></p>
       <p class="muted small">For a growing team.</p>
       <ul class="checks">
         <li><span>Up to <b>2 sites</b> with post orders</span></li>
@@ -103,7 +106,8 @@
     </div>
     <div class="card plan-card">
       <span class="eyebrow">Business</span>
-      <div class="price"><span data-plan-price="business">$349</span> <small>/ month</small></div>
+      <div class="price"><span data-plan-card="business">$349</span> <small data-per>/ month</small></div>
+      <p class="small gold" data-yr-note="business" hidden></p>
       <p class="muted small">For multi-site companies.</p>
       <ul class="checks">
         <li><span>Up to <b>5 sites</b> with post orders</span></li>
@@ -136,8 +140,9 @@
   <details><summary>How do officers sign in?</summary><p>With your company code, their badge number and the PIN you give them. Your company code appears after you subscribe and on your account page.</p></details>
   <details><summary>Is our data kept separate from other companies?</summary><p>Yes. Each company has its own officers, sites, reports and messages, and no company can see another's.</p></details>
   <details><summary>How does the free trial work?</summary><p>You get your plan free for 14 days with every feature included, and no card is needed to start. Add a card from your account before the trial ends to keep your account running; nothing is charged until the trial is over. Without a card, the account is paused when the trial ends and deleted 15 days later. One free trial per company.</p></details>
-  <details><summary>What happens if we cancel?</summary><p>You keep full access until the end of the month you've paid for. When the subscription ends, your company account and all of its data are permanently deleted.</p></details>
-  <details><summary>What if a monthly payment fails?</summary><p>Your subscription renews automatically every 30 days. If a payment fails, you have 15 days from the payment date to pay or update your card from your account page. If it is still unpaid after 15 days, the company account and all of its data are permanently deleted.</p></details>
+  <details><summary>Can we pay yearly?</summary><p>Yes. Choose Yearly when you sign up, or switch anytime from the Overview tab of your dashboard. A year costs the same as 10 months, so you get 2 months free, paid once a year after your free trial.</p></details>
+  <details><summary>What happens if we cancel?</summary><p>You keep full access until the end of the month or year you've paid for. When the subscription ends, your company account and all of its data are permanently deleted.</p></details>
+  <details><summary>What if a payment fails?</summary><p>Your subscription renews automatically every month, or every year on yearly billing. If a payment fails, you have 15 days from the payment date to pay or update your card from your account page. If it is still unpaid after 15 days, the company account and all of its data are permanently deleted.</p></details>
   <details><summary>Can my clients see our work?</summary><p>Yes. Give each client a portal login and they can see the reports, check-ins and guard-tour scans for their own sites, view their invoices and send you service requests.</p></details>
   <details><summary>Can we change plans later?</summary><p>Yes. Upgrade or downgrade anytime from the Overview tab of your dashboard. The price difference is worked out to the day on your next invoice. To downgrade, your sites and officers must fit the smaller plan.</p></details>
   <details><summary>Is there an iPhone app?</summary><p>Yes. On an iPhone, open <a href="/app/">the app</a> in Safari, tap Share, then Add to Home Screen. It installs with its own icon and works like the Android app, including QR guard tours and GPS check-ins.</p></details>
@@ -162,7 +167,23 @@
       b.setAttribute('aria-pressed', String(!v.muted)); b.firstChild.textContent = v.muted ? 'Sound on' : 'Sound off';
     });
   })();
-  HM.api('GET', '/api/plan').then(p => { for (const x of p.plans || []) document.querySelectorAll(`[data-plan-price="${x.id}"]`).forEach(e => e.textContent = HM.money(x.price).replace(/\.00$/, '')); }).catch(() => {});
+  // Pricing: Monthly / Yearly switch. Yearly shows the yearly price, what that works out to a month, and sign-up links carry &billing=year.
+  (() => {
+    let PL = { starter: { price: 9900, yearPrice: 99000 }, pro: { price: 19900, yearPrice: 199000 }, business: { price: 34900, yearPrice: 349000 } }, bill = 'month';
+    const m = c => HM.money(c).replace(/\.00$/, '');
+    const draw = () => {
+      document.querySelectorAll('[data-bill]').forEach(b => { const on = b.dataset.bill === bill; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      for (const [id, x] of Object.entries(PL)) {
+        document.querySelectorAll(`[data-plan-price="${id}"]`).forEach(e => e.textContent = m(x.price));
+        document.querySelectorAll(`[data-plan-card="${id}"]`).forEach(e => e.textContent = m(bill === 'year' ? x.yearPrice : x.price));
+        document.querySelectorAll(`[data-yr-note="${id}"]`).forEach(e => { e.hidden = bill !== 'year'; e.textContent = HM.t('{price} a month, billed yearly', { price: HM.money(Math.round(x.yearPrice / 12)) }); });
+        document.querySelectorAll(`a[href^="/signup?plan=${id}"]`).forEach(a => a.href = `/signup?plan=${id}${bill === 'year' ? '&billing=year' : ''}`);
+      }
+      document.querySelectorAll('[data-per]').forEach(e => e.textContent = HM.t(bill === 'year' ? '/ year' : '/ month'));
+    };
+    document.querySelectorAll('[data-bill]').forEach(b => b.addEventListener('click', () => { bill = b.dataset.bill; draw(); }));
+    HM.api('GET', '/api/plan').then(p => { for (const x of p.plans || []) if (PL[x.id]) PL[x.id] = { price: x.price, yearPrice: x.yearPrice || x.price * 10 }; draw(); }).catch(() => {});
+  })();
 </script>
 </body>
 </html>
