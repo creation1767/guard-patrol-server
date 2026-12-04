@@ -292,3 +292,5 @@ html[lang="hi"] .brand b { letter-spacing: .22em !important; }
 @media (max-width: 374px) { .brand b { font-size: 13px; letter-spacing: .06em; } }
 .top.tight nav a.link { display: none; }
 .top.tighter .brand b { display: none; }
+
+.walkthrough { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; margin-top: 22px; border-radius: 18px; border: 1px solid var(--line2); background: #06080e; }

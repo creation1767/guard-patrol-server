@@ -48,5 +48,32 @@
     run(); addEventListener('resize', run); addEventListener('load', run);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);
   }
-  window.HM = { $, esc, api, store, money, date, alertBox, t: tr };
+  // Where this visitor came from, so the owner dashboard can show which channel brings visits and sign-ups.
+  // A tracked link (?utm_source=email, tiktok, instagram…) wins; otherwise the referring site; otherwise "direct".
+  // Kept in this browser for 30 days. Nothing personal is sent: only the page and the source name.
+  const SRC = 'hm_src';
+  const site = h => /(^|\.)tiktok\.com$/.test(h) ? 'tiktok' : /(^|\.)instagram\.com$/.test(h) ? 'instagram' : /(^|\.)(facebook|fb)\.com$/.test(h) ? 'facebook'
+    : /(^|\.)google\./.test(h) ? 'google' : /(^|\.)bing\.com$/.test(h) ? 'bing' : /(^|\.)(linkedin\.com|lnkd\.in)$/.test(h) ? 'linkedin' : /(^|\.)youtube\.com$/.test(h) ? 'youtube'
+    : /(outlook|live|office|mail\.google|yahoo)\./.test(h) ? 'email' : h.replace(/^www\./, '');
+  function src() {
+    let cur = null;
+    try { cur = JSON.parse(localStorage.getItem(SRC) || 'null'); } catch (e) { }
+    if (cur && Date.now() - cur.at > 30 * 864e5) cur = null;
+    const q = new URLSearchParams(location.search), us = q.get('utm_source');
+    if (us) cur = { s: us.toLowerCase().slice(0, 30), m: (q.get('utm_medium') || '').slice(0, 30), c: (q.get('utm_campaign') || '').slice(0, 60), at: Date.now() };
+    else if (!cur) {
+      let h = ''; try { h = new URL(document.referrer).hostname; } catch (e) { }
+      const own = location.hostname.replace(/^www\./, '');
+      if (h && h.replace(/^www\./, '') !== own && !/railway\.app$|4horsemansecurity\.com$/.test(h)) cur = { s: site(h), m: 'referral', c: '', at: Date.now() };
+    }
+    if (cur) try { localStorage.setItem(SRC, JSON.stringify(cur)); } catch (e) { }
+    return cur ? { s: cur.s, m: cur.m, c: cur.c } : { s: 'direct', m: '', c: '' };
+  }
+  const SOURCE = src();
+  const PUBLIC = ['/', '/index.html', '/signup', '/enterprise', '/demo', '/compare', '/download', '/terms', '/privacy'];
+  if (PUBLIC.includes(location.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')) || location.pathname === '/index.html') {
+    const body = JSON.stringify({ p: location.pathname.replace(/^\/index\.html$/, '/'), src: SOURCE });
+    try { navigator.sendBeacon ? navigator.sendBeacon('/api/visit', body) : fetch('/api/visit', { method: 'POST', body, keepalive: true }); } catch (e) { }
+  }
+  window.HM = { $, esc, api, store, money, date, alertBox, t: tr, src: () => SOURCE };
 })();

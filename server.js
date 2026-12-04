@@ -202,6 +202,8 @@ catch (e) {
 }
 S.pending = S.pending || {};
 S.inquiries = S.inquiries || [];
+// Website traffic by source: { 'YYYY-MM-DD': { 'page|source': count } }, kept 120 days. No IPs or visitor IDs are stored.
+S.traffic = S.traffic || {};
 S.trialUsed = S.trialUsed || []; // email addresses that already had a free trial
 for (const C of Object.values(S.companies)) { const e = emptyOffice(); for (const k of Object.keys(e)) if (C[k] === undefined) C[k] = e[k]; }
 const owner = () => S.companies[OWNER_ID];
@@ -287,6 +289,28 @@ function revokeSessions(C, userId, exceptTokenHash) {
   for (const [k, s] of Object.entries(S.sessions)) if ((s.companyId || OWNER_ID) === C.id && s.userId === userId && k !== exceptTokenHash) delete S.sessions[k];
 }
 const attempts = new Map(); // key -> {n, until}
+// Where a visitor came from: utm_source from a tracked link, or the referring site, kept by the browser for 30 days.
+const cleanSrc = v => str(v, 40).toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30);
+const srcOf = b => { const s = b && typeof b === 'object' ? b : {}; const x = cleanSrc(s.s); return x ? { s: x, m: cleanSrc(s.m), c: str(s.c, 60).replace(/[^\w .-]/g, '').slice(0, 60) } : null; };
+const TRACK_PAGES = ['/', '/signup', '/enterprise', '/demo', '/compare', '/download', '/terms', '/privacy'];
+const visitHits = new Map();
+function countVisit(page, source) {
+  const d = new Date().toISOString().slice(0, 10), day = S.traffic[d] = S.traffic[d] || {}, k = `${page}|${source}`;
+  if (Object.keys(day).length > 2000 && !day[k]) return;
+  day[k] = (day[k] || 0) + 1;
+  const old = Object.keys(S.traffic).sort(); while (old.length > 120) delete S.traffic[old.shift()];
+}
+// Owner dashboard: last 30 days of visits, sign-up page views, sign-ups and Enterprise requests by source.
+function trafficSummary() {
+  const since = Date.now() - 30 * 86400000, from = new Date(since).toISOString().slice(0, 10), rows = {};
+  const row = s => rows[s] = rows[s] || { source: s, visits: 0, signupViews: 0, signups: 0, enterprise: 0 };
+  for (const [d, day] of Object.entries(S.traffic)) if (d >= from) for (const [k, n] of Object.entries(day)) {
+    const [page, s] = k.split('|'); const r = row(s); r.visits += n; if (page === '/signup') r.signupViews += n;
+  }
+  for (const c of Object.values(S.companies)) if (!c.owner && (c.createdAt || 0) >= since) row(c.source?.s || 'unknown').signups++;
+  for (const q of S.inquiries) if (q.at >= since) row(q.source?.s || 'unknown').enterprise++;
+  return Object.values(rows).sort((a, b) => b.visits - a.visits || b.signups - a.signups);
+}
 function throttle(key, max = 5, mins = 5) {
   const a = attempts.get(key);
   if (a && a.until > Date.now()) fail(429, 'Too many attempts. Try again in a few minutes.');
@@ -531,11 +555,12 @@ function finishSignup(p, sub) {
   const C = createCompany({ name: p.companyName, adminName: p.adminName, email: p.email, pinHash: p.pinHash, username: p.username, pwHash: p.pwHash, billing: billingOf(sub) });
   C.lang = p.lang || 'en'; C.plan = PLANS[p.plan] ? p.plan : 'starter';
   if (p.ref) C.referredBy = p.ref;
+  if (p.source) C.source = p.source;
   if (p.trial && !S.trialUsed.includes(p.email.toLowerCase())) S.trialUsed.push(p.email.toLowerCase());
   // Tell the owner company about every new customer, and who referred them (referral credits are applied automatically after their first payment).
   const O = S.companies[OWNER_ID];
   if (O && O !== C) O.messages.push({ id: 'm' + crypto.randomUUID(), channel: 'admin', from: 'system', fromName: 'System', system: true, at: Date.now(), srvAt: clock(),
-    text: `New company signed up: ${C.name} (${C.code}) · ${PLANS[C.plan]?.name || C.plan} plan, ${C.billing?.interval === 'year' ? 'yearly' : 'monthly'}${p.trial ? ', free trial (no card yet)' : ''}${p.ref ? ` · referred by ${p.ref}` : ''}` });
+    text: `New company signed up: ${C.name} (${C.code}) · ${PLANS[C.plan]?.name || C.plan} plan, ${C.billing?.interval === 'year' ? 'yearly' : 'monthly'}${p.trial ? ', free trial (no card yet)' : ''}${p.ref ? ` · referred by ${p.ref}` : ''}${p.source ? ` · came from ${p.source.s}` : ''}` });
   p.companyId = C.id; delete p.pinHash; delete p.pwHash; flush();
   return C;
 }
@@ -613,7 +638,7 @@ function dashState(C, me) {
     clients: C.clients.map(publicClient), invoices: C.invoices, requests: C.requests,
     onDuty: Object.values(C.shifts).filter(s => !s.outAt).map(s => ({ id: s.id, userId: s.userId, siteId: s.siteId, inAt: s.inAt, inFence: s.inFence })),
     limits: (L => ({ sites: L.sites, officersPerSite: L.perSite, officers: L.officers, plan: L.plan, planName: L.name }))(limitsOf(C)),
-    ...(C.owner ? { inquiries: S.inquiries.slice().reverse(), companies: Object.values(S.companies).filter(x => !x.owner)
+    ...(C.owner ? { traffic: trafficSummary(), inquiries: S.inquiries.slice().reverse(), companies: Object.values(S.companies).filter(x => !x.owner)
       .map(x => ({ code: x.code, name: x.name, ...(L => ({ plan: L.plan, planName: L.name, price: L.price, interval: intervalOf(x), charge: chargeOf(x), sites: L.sites, officers: L.officers }))(limitsOf(x)),
         usage: { sites: x.sites.length, officers: x.users.filter(u => u.role !== 'admin').length }, status: x.billing?.status || 'none', referredBy: x.referredBy || '' })) } : {})
   };
@@ -905,6 +930,18 @@ async function route(req, res) {
     signupOpen: !!STRIPE_KEY, trialDays: TRIAL_DAYS, graceDays: Math.round(GRACE_MS / 86400000), tourLocationsPerSite: MAX_CHECKPOINTS, androidApk: !!ANDROID_APK_URL });
   // Enterprise enquiry from the website (more sites or officers than the Business plan). The owner company sees these on its dashboard.
   // A demo request from /demo (the ad landing page) is stored the same way, marked kind: 'demo'.
+  // One page view from the public website, counted by page and source.
+  if (req.method === 'POST' && p === '/api/visit') {
+    const b = await readJson(req).catch(() => ({}));
+    const k = ip(req), now = Date.now(), h = visitHits.get(k) || [];
+    const recent = h.filter(t => now - t < 60000); recent.push(now); visitHits.set(k, recent);
+    if (visitHits.size > 5000) visitHits.clear();
+    if (recent.length <= 30) {
+      const pg = str(b.p, 60).replace(/\.html$/, '').replace(/\/+$/, '') || '/';
+      countVisit(TRACK_PAGES.includes(pg) ? pg : 'other', srcOf(b.src)?.s || 'direct'); save();
+    }
+    res.writeHead(204); return res.end();
+  }
   if (req.method === 'POST' && (p === '/api/enterprise' || p === '/api/demo')) {
     const demo = p === '/api/demo';
     const b = await readJson(req);
@@ -915,11 +952,12 @@ async function route(req, res) {
     if (v.name.length < 2) fail(400, 'Enter your name');
     if (!isEmail(v.email)) fail(400, 'Enter a valid email address');
     failed(key, 5, 60);
-    S.inquiries.push({ id: newId('eq'), ...v, kind: demo ? 'demo' : 'enterprise', at: Date.now(), status: 'new' });
+    const source = srcOf(b.src);
+    S.inquiries.push({ id: newId('eq'), ...v, kind: demo ? 'demo' : 'enterprise', at: Date.now(), status: 'new', ...(source ? { source } : {}) });
     if (S.inquiries.length > 500) S.inquiries.splice(0, S.inquiries.length - 500);
     const O = S.companies[OWNER_ID];
     if (O) O.messages.push({ id: 'm' + crypto.randomUUID(), channel: 'admin', from: 'system', fromName: 'System', system: true, at: Date.now(), srvAt: clock(),
-      text: `${demo ? 'Demo request' : 'Enterprise enquiry'}: ${v.company} — ${v.name}, ${v.email}${v.phone ? ', ' + v.phone : ''} · ${v.sites || '?'} sites, ${v.officers || '?'} officers${v.message && demo ? ' · ' + v.message : ''}` });
+      text: `${demo ? 'Demo request' : 'Enterprise enquiry'}: ${v.company} — ${v.name}, ${v.email}${v.phone ? ', ' + v.phone : ''} · ${v.sites || '?'} sites, ${v.officers || '?'} officers${v.message && demo ? ' · ' + v.message : ''}${source ? ' · came from ' + source.s : ''}` });
     save();
     return send(res, 200, { ok: true });
   }
@@ -961,7 +999,7 @@ async function route(req, res) {
         trial_settings: { end_behavior: { missing_payment_method: 'pause' } },
         payment_settings: { save_default_payment_method: 'on_subscription' }
       }, `signup-subscription-${id}`);
-      const pend = S.pending[id] = { id, sessionId: null, companyName, adminName, email, pinHash: hashPin(pin), username, pwHash: hashPin(password), lang: str(b.lang, 8), plan, trial, ref, createdAt: Date.now() };
+      const pend = S.pending[id] = { id, sessionId: null, companyName, adminName, email, pinHash: hashPin(pin), username, pwHash: hashPin(password), lang: str(b.lang, 8), plan, trial, ref, source: srcOf(b.src), createdAt: Date.now() };
       finishSignup(pend, sub);
       return send(res, 200, { url: `${base}/signup/success?ref=${id}`, trial });
     }
@@ -971,7 +1009,7 @@ async function route(req, res) {
       locale: STRIPE_LOCALES[str(b.lang, 8)] || 'auto',
       metadata: meta, subscription_data: { metadata: meta }
     });
-    S.pending[id] = { id, sessionId: cs.id, companyName, adminName, email, pinHash: hashPin(pin), username, pwHash: hashPin(password), lang: str(b.lang, 8), plan, trial, ref, createdAt: Date.now() };
+    S.pending[id] = { id, sessionId: cs.id, companyName, adminName, email, pinHash: hashPin(pin), username, pwHash: hashPin(password), lang: str(b.lang, 8), plan, trial, ref, source: srcOf(b.src), createdAt: Date.now() };
     save();
     return send(res, 200, { url: cs.url, trial });
   }

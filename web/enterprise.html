@@ -68,7 +68,7 @@
     if (v.name.trim().length < 2) return HM.alertBox(err, 'Enter your name.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email.trim())) return HM.alertBox(err, 'Enter a valid email address.');
     go.disabled = true;
-    try { await HM.api('POST', '/api/enterprise', v); f.querySelectorAll('input,textarea').forEach(i => i.disabled = true); go.hidden = true; HM.$('#done').hidden = false; window.hmTrack && hmTrack('Lead', { content_name: 'enterprise' }); }
+    try { await HM.api('POST', '/api/enterprise', { ...v, src: HM.src() }); f.querySelectorAll('input,textarea').forEach(i => i.disabled = true); go.hidden = true; HM.$('#done').hidden = false; window.hmTrack && hmTrack('Lead', { content_name: 'enterprise' }); }
     catch (x) { HM.alertBox(err, x.message); go.disabled = false; }
   });
 })();

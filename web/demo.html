@@ -68,7 +68,7 @@
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email.trim())) { HM.$('#email').focus(); return HM.alertBox(err, HM.t('Enter a valid email address.')); }
     go.disabled = true;
     try {
-      await HM.api('POST', '/api/demo', v);
+      await HM.api('POST', '/api/demo', { ...v, src: HM.src() });
       f.querySelectorAll('input').forEach(i => i.disabled = true); go.hidden = true; HM.$('#done').hidden = false;
       window.hmTrack && hmTrack('Lead', { content_name: 'demo' });
     } catch (x) { HM.alertBox(err, x.message); go.disabled = false; }
