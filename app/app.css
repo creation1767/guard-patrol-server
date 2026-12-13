@@ -202,6 +202,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 
 /* QR print sheet */
 .qr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media screen{.qr-sheet+.qr-sheet{margin-top:12px}}
 .qr-card{background:#fff;color:#111;border-radius:14px;padding:14px;text-align:center;page-break-inside:avoid}
 .qr-card img{width:100%;max-width:220px;image-rendering:pixelated}
 .qr-card b{font-family:var(--serif);font-weight:600}
@@ -212,8 +213,20 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--gold);bo
   body{background:#fff;padding:0}
   .no-print,.nav,.appbar,.toast,.modal{display:none!important}
   .page{max-width:none;padding:0}
-  .qr-grid{grid-template-columns:repeat(3,1fr)}
-  .qr-card{border:1px solid #000}
+  /* Avery 2" x 4" shipping labels (15513 / 5163 template): Letter, 2 columns x 5 rows,
+     0.5in top and bottom, 0.15625in sides, 0.1875in between columns, no gap between rows. */
+  @page labels{size:letter;margin:0}
+  html,body{margin:0!important;padding:0!important;min-height:0!important;background:#fff}
+  .page.stack{gap:0}
+  .qr-sheet{page:labels;display:grid;grid-template-columns:4in 4in;grid-auto-rows:2in;column-gap:.1875in;row-gap:0;
+    width:8.5in;height:10.99in;box-sizing:border-box;padding:.5in .15625in;margin:0;break-after:page;page-break-after:always;overflow:hidden}
+  .qr-sheet:last-child{break-after:auto;page-break-after:auto}
+  .qr-card{width:4in;height:2in;box-sizing:border-box;border:0;border-radius:0;margin:0;padding:.1in .15in;
+    display:flex;align-items:center;gap:.15in;text-align:left;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .qr-card img,.qr-card .qr-ph{width:1.8in;height:1.8in;max-width:none;flex:none}
+  .qr-txt{min-width:0;font-size:11pt;line-height:1.25}
+  .qr-txt b{display:block;font-size:14pt;line-height:1.15;margin-bottom:4pt;overflow-wrap:anywhere}
+  .qr-txt .code{font-size:10pt;margin-top:4pt;color:#000}
 }
 
 /* language menu */

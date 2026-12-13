@@ -1501,13 +1501,14 @@ H.delCp = el => {
     queue('site', s); save(); render(); toast('Tour location deleted', 'ok');
   }, true);
 };
+const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 function QrSheet(id) {
   const s = siteById(id); if (!s) return `${bar('QR labels', '#/admin')}<div class="page">${empty('qr', 'Site not found.')}</div>`;
   const img = code => { const d = Native?.qrPng ? Native.qrPng(code, 512) : webQr(code); return d ? `<img src="${d}" alt="QR ${esc(code)}">` : `<div class="qr-ph">${esc(code)}</div>`; };
   return `${bar('QR labels', '#/admin/site/' + s.id)}<div class="page stack">
-    <p class="muted small no-print">Print, laminate and mount each label at its tour location.</p>
+    <p class="muted small no-print">Sized for Avery 2" × 4" shipping labels, 10 per sheet (15513 WeatherProof, 5163, 8163 and the same template). In the print window choose Letter paper, Scale 100% / Actual size, Margins: None, and turn off headers and footers.</p>
     <button class="btn-primary btn-block no-print" data-act="print">${ic('print', 'sm')} Print labels</button>
-    <div class="qr-grid">${s.checkpoints.map(c => `<div class="qr-card">${img(c.code)}<b>${esc(c.name)}</b><div>${esc(s.name)}</div><div class="code">${esc(c.code)}</div></div>`).join('')}</div></div>`;
+    ${chunk(s.checkpoints, 10).map(page => `<div class="qr-grid qr-sheet">${page.map(c => `<div class="qr-card">${img(c.code)}<div class="qr-txt"><b>${esc(c.name)}</b><div>${esc(s.name)}</div><div class="code">${esc(c.code)}</div></div></div>`).join('')}</div>`).join('')}</div>`;
 }
 function AdminOfficers() {
   const n = officerCount(); const full = n >= MAX_OFFICERS;
